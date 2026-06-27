@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shadow Maze</title>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      font-family: Arial, Helvetica, sans-serif;
+      background: radial-gradient(circle at top, #1b2433 0%, #090d14 70%, #06070b 100%);
+      color: #f6f1ff;
+      padding: 20px;
+    }
+
+    .game-shell {
+      width: min(92vw, 820px);
+      background: rgba(8, 12, 20, 0.9);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 22px;
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+
+    .hud {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(1.3rem, 2.2vw, 1.8rem);
+      letter-spacing: 0.04em;
+    }
+
+    .status {
+      font-size: 0.95rem;
+      color: #9cb4d8;
+    }
+
+    button {
+      appearance: none;
+      border: none;
+      border-radius: 999px;
+      padding: 10px 16px;
+      font-size: 0.95rem;
+      font-weight: 700;
+      cursor: pointer;
+      background: linear-gradient(135deg, #ff8f3f, #ff5b66);
+      color: white;
+      box-shadow: 0 8px 24px rgba(255, 91, 102, 0.25);
+    }
+
+    button:hover { transform: translateY(-1px); }
+
+    canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 16px;
+      background: #02050b;
+      border: 1px solid rgba(255,255,255,0.12);
+    }
+
+    .tips {
+      margin-top: 12px;
+      font-size: 0.95rem;
+      color: #adc0d8;
+      line-height: 1.5;
+    }
+
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 4, 8, 0.78);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 20;
+    }
+
+    .modal-card {
+      background: linear-gradient(145deg, #111827, #1f2a3d);
+      border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 20px;
+      padding: 28px 24px;
+      text-align: center;
+      box-shadow: 0 16px 45px rgba(0, 0, 0, 0.35);
+      max-width: 360px;
+      width: 100%;
+    }
+
+    .modal-card h2 {
+      margin: 0 0 10px;
+      font-size: 1.7rem;
+    }
+
+    .modal-card p {
+      margin: 0 0 18px;
+      color: #cbd5e1;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="game-shell">
+    <div class="hud">
+      <div>
+        <h1>Shadow Maze</h1>
+        <div class="status" id="status">Find the glowing exit before the maze swallows you whole.</div>
+      </div>
+      <button id="restartBtn">Restart</button>
+    </div>
+    <canvas id="mazeCanvas" width="720" height="520"></canvas>
+    <div class="tips">Use the arrow keys or WASD to move. The maze only reveals itself around your lantern.</div>
+  </div>
+
+  <div class="modal-overlay" id="winModal">
+    <div class="modal-card">
+      <h2>Victory!</h2>
+      <p>You escaped the shadow maze. Your lantern has led you to freedom.</p>
+      <button id="playAgainBtn">Play Again</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('mazeCanvas');
+    const ctx = canvas.getContext('2d');
+    const statusEl = document.getElementById('status');
+    const restartBtn = document.getElementById('restartBtn');
+    const winModal = document.getElementById('winModal');
+    const playAgainBtn = document.getElementById('playAgainBtn');
+
+    const cols = 15;
+    const rows = 11;
+    const cellSize = 44;
+    const lightRadius = 2.6;
+    const player = { x: 1, y: 1 };
+    const exit = { x: 13, y: 9 };
+    const maze = [
+      '111111111111111',
+      '100000000000001',
+      '101111101111101',
+      '100000100000101',
+      '111101101101101',
+      '100001100000001',
+      '111101111111101',
+      '100001000000101',
+      '101111011101101',
+      '100000000000001',
+      '111111111111111'
+    ];
+
+    let revealed = Array.from({ length: rows }, () => Array(cols).fill(false));
+    let gameOver = false;
+    let won = false;
+
+    function resetGame() {
+      player.x = 1;
+      player.y = 1;
+      gameOver = false;
+      won = false;
+      revealed = Array.from({ length: rows }, () => Array(cols).fill(false));
+      winModal.style.display = 'none';
+      statusEl.textContent = 'Find the glowing exit before the maze swallows you whole.';
+      draw();
+    }
+
+    function showWinModal() {
+      winModal.style.display = 'flex';
+    }
+
+    function isWalkable(x, y) {
+      if (x < 0 || y < 0 || x >= cols || y >= rows) return false;
+      return maze[y][x] === '0';
+    }
+
+    function revealAround(x, y) {
+      for (let yy = 0; yy < rows; yy++) {
+        for (let xx = 0; xx < cols; xx++) {
+          const dist = Math.hypot(xx - x, yy - y);
+          if (dist <= lightRadius) {
+            revealed[yy][xx] = true;
+          }
+        }
+      }
+    }
+
+    function movePlayer(dx, dy) {
+      if (gameOver || won) return;
+      const nextX = player.x + dx;
+      const nextY = player.y + dy;
+      if (isWalkable(nextX, nextY)) {
+        player.x = nextX;
+        player.y = nextY;
+        revealAround(player.x, player.y);
+        if (player.x === exit.x && player.y === exit.y) {
+          won = true;
+          statusEl.textContent = 'You escaped the shadow maze!';
+          showWinModal();
+        }
+      } else {
+        statusEl.textContent = 'That way is blocked by darkness.';
+      }
+      draw();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#03060b';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const offsetX = (canvas.width - cols * cellSize) / 2;
+      const offsetY = (canvas.height - rows * cellSize) / 2;
+
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const px = offsetX + x * cellSize;
+          const py = offsetY + y * cellSize;
+
+          if (!revealed[y][x] && !(x === player.x && y === player.y) && !(x === exit.x && y === exit.y)) {
+            continue;
+          }
+
+          const isWall = maze[y][x] === '1';
+          const isExit = x === exit.x && y === exit.y;
+          const isPlayer = x === player.x && y === player.y;
+
+          if (isWall) {
+            ctx.fillStyle = '#1c2430';
+            ctx.fillRect(px + 2, py + 2, cellSize - 4, cellSize - 4);
+          } else {
+            ctx.fillStyle = '#d8dce6';
+            ctx.fillRect(px + 2, py + 2, cellSize - 4, cellSize - 4);
+          }
+
+          if (isExit) {
+            ctx.fillStyle = '#ffb347';
+            ctx.beginPath();
+            ctx.arc(px + cellSize / 2, py + cellSize / 2, cellSize * 0.18, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          if (isPlayer) {
+            ctx.fillStyle = '#fff2ae';
+            ctx.beginPath();
+            ctx.arc(px + cellSize / 2, py + cellSize / 2, cellSize * 0.22, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+      ctx.lineWidth = 1;
+      for (let y = 0; y <= rows; y++) {
+        const py = offsetY + y * cellSize;
+        ctx.beginPath();
+        ctx.moveTo(offsetX, py);
+        ctx.lineTo(offsetX + cols * cellSize, py);
+        ctx.stroke();
+      }
+      for (let x = 0; x <= cols; x++) {
+        const px = offsetX + x * cellSize;
+        ctx.beginPath();
+        ctx.moveTo(px, offsetY);
+        ctx.lineTo(px, offsetY + rows * cellSize);
+        ctx.stroke();
+      }
+
+      if (!won) {
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.beginPath();
+        ctx.arc(offsetX + player.x * cellSize + cellSize / 2, offsetY + player.y * cellSize + cellSize / 2, cellSize * 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    document.addEventListener('keydown', (event) => {
+      const key = event.key.toLowerCase();
+      if (key === 'arrowup' || key === 'w') movePlayer(0, -1);
+      if (key === 'arrowdown' || key === 's') movePlayer(0, 1);
+      if (key === 'arrowleft' || key === 'a') movePlayer(-1, 0);
+      if (key === 'arrowright' || key === 'd') movePlayer(1, 0);
+    });
+
+    restartBtn.addEventListener('click', resetGame);
+    playAgainBtn.addEventListener('click', resetGame);
+    revealAround(player.x, player.y);
+    draw();
+  </script>
+</body>
+</html>
